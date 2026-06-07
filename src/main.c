@@ -1,11 +1,8 @@
 #include <stdint.h>
 
-#include "app/task_blink_c10.h"
 #include "app/task_blink_c5.h"
 #include "app/task_blink_c6.h"
 #include "app/task_blink_c7.h"
-#include "app/task_blink_c8.h"
-#include "app/task_blink_c9.h"
 #include "app/task_kill_crystal_test.h"
 #include "drivers/led.h"
 #include "drivers/rcc.h"
@@ -31,11 +28,6 @@ int main(void)
     led_c5_off();
     led_c6_off();
     led_c7_off();
-    led_c8_off();
-    led_c9_off();
-    led_c10_off();
-    led_c11_off();
-    led_c12_off();
     led_c13_off();
 
     /* 4. Check previous reset source and light up status LEDs */
@@ -48,9 +40,6 @@ int main(void)
     os_task_add(task_blink_c5, 0U, 100U);
     os_task_add(task_blink_c6, 1U, 200U);
     os_task_add(task_blink_c7, 2U, 300U);
-    os_task_add(task_blink_c8, 3U, 400U);
-    os_task_add(task_blink_c9, 4U, 500U);
-    os_task_add(task_blink_c10, 5U, 1000U);
 
 #if (TEST_SIMULATE_KILL_CRYSTAL != 0U)
     /* Register FDIR clock failure test task if enabled */

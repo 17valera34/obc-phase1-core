@@ -7,7 +7,7 @@
 
 /* FDIR configuration constants */
 #define OS_WATCHDOG_LIMIT_MS 50U
-#define BKP_MAGIC_NUMBER 0xA5A5U
+#define BKP_MAGIC_NUMBER     0xA5A5U
 
 /* Hardware Independent Watchdog (IWDG) constants */
 #define IWDG_KEY_ACCESS 0x5555U
@@ -35,28 +35,11 @@ void os_fdir_capture_reset_reason(void)
 }
 
 /**
- * @brief  Analyze the reset reason and update diagnostic LEDs.
- * Clears hardware reset flags after processing.
+ * @brief  Clear hardware reset flags after processing.
  */
 void os_fdir_process_reset_reason(void)
 {
-    uint32_t reset = os_reset_reason;
-
-    /* Check reset source priority */
-    if ((reset & RCC_CSR_IWDGRSTF) != 0U)
-    {
-        led_c12_on();  /* Reset caused by Independent Watchdog */
-    }
-    else if ((reset & RCC_CSR_SFTRSTF) != 0U)
-    {
-        led_c11_on();  /* Reset caused by OS Software Watchdog (NVIC_SystemReset) */
-    }
-    else if (((reset & RCC_CSR_PORRSTF) != 0U) || ((reset & RCC_CSR_PINRSTF) != 0U))
-    {
-        led_c13_on();  /* Power-on reset or hardware reset pin button */
-    }
-
-    /* Clear hardware reset flags */
+    /* Clear hardware reset flags to prepare for the next boot analysis */
     RCC->CSR |= RCC_CSR_RMVF;
 }
 
@@ -75,15 +58,15 @@ static void fdir_init(void)
 }
 
 /**
- * @brief  Initialize and start the Independent Watchdog (IWDG) for 200ms timeout.
+ * @brief  Initialize and start the Independent Watchdog (IWDG) with a 200ms timeout.
  */
 static void os_iwdg_init(void)
 {
-    IWDG->KR = IWDG_KEY_ENABLE;  /* Start IWDG peripheral */
-    IWDG->KR = IWDG_KEY_ACCESS;  /* Enable register write access */
+    IWDG->KR = IWDG_KEY_ENABLE; /* Start IWDG peripheral */
+    IWDG->KR = IWDG_KEY_ACCESS; /* Enable register write access */
 
-    IWDG->PR  = IWDG_PRESCALER_32;  /* Set prescaler divider to 32 */
-    IWDG->RLR = IWDG_RELOAD_200MS;  /* Set reload value (200 ms timeout) */
+    IWDG->PR  = IWDG_PRESCALER_32; /* Set prescaler divider to 32 */
+    IWDG->RLR = IWDG_RELOAD_200MS; /* Set reload value (200 ms timeout) */
 
     /* Wait until IWDG registers are synchronized and updated */
     while ((IWDG->SR & (IWDG_SR_PVU | IWDG_SR_RVU)) != 0U)
@@ -91,11 +74,11 @@ static void os_iwdg_init(void)
         __NOP();
     }
 
-    IWDG->KR = IWDG_KEY_RELOAD;  /* Refresh counter */
+    IWDG->KR = IWDG_KEY_RELOAD; /* Refresh counter */
 }
 
 /**
- * @brief  Initialize scheduler structures and check FDIR fault records.
+ * @brief  Initialize scheduler structures and restore FDIR fault states.
  */
 void os_task_init(void)
 {
@@ -115,8 +98,8 @@ void os_task_init(void)
     /* Check if Backup Domain contains a valid FDIR status history */
     if (RTC->BKP0R != BKP_MAGIC_NUMBER)
     {
-        RTC->BKP1R = 0U;                  /* Clear old fault records */
-        RTC->BKP0R = BKP_MAGIC_NUMBER;    /* Write magic validation key */
+        RTC->BKP1R = 0U;               /* Clear old fault records */
+        RTC->BKP0R = BKP_MAGIC_NUMBER; /* Write magic validation key */
     }
     else
     {
@@ -127,7 +110,7 @@ void os_task_init(void)
         {
             for (size_t i = 0U; i < MAX_TASKS; i++)
             {
-                /* Bit 0 is for CSS, tasks are shifted by +1 */
+                /* Bit 0 is reserved for CSS, task bits are shifted by i + 1 */
                 uint32_t bit_pos = (uint32_t)i + 1U;
                 if ((blocked_mask & (1UL << bit_pos)) != 0U)
                 {
@@ -138,11 +121,11 @@ void os_task_init(void)
         }
     }
 
-    os_iwdg_init();  /* Start hardware safety watchdog */
+    os_iwdg_init(); /* Start hardware safety watchdog */
 }
 
 /**
- * @brief  Register a new task or update parameters of an existing task.
+ * @brief  Add a new task to the scheduler queue.
  */
 void os_task_add(void (*task_ptr)(void), uint32_t delay, uint32_t period)
 {
@@ -151,24 +134,8 @@ void os_task_add(void (*task_ptr)(void), uint32_t delay, uint32_t period)
         return;
     }
 
-    __disable_irq();  /* Protect critical section from SysTick interrupt */
+    __disable_irq(); /* Protect critical section from SysTick interrupt */
 
-    /* Step 1: Check if the task is already registered. If yes, update it. */
-    for (size_t i = 0U; i < MAX_TASKS; i++)
-    {
-        if (task_list[i].p_task == task_ptr)
-        {
-            task_list[i].delay           = delay;
-            task_list[i].period          = period;
-            task_list[i].run             = 0U;
-            task_list[i].wcet_max_cycles = 0U;
-
-            __enable_irq();
-            return;
-        }
-    }
-
-    /* Step 2: If it is a new task, find an empty slot and add it. */
     for (size_t i = 0U; i < MAX_TASKS; i++)
     {
         if (task_list[i].p_task == NULL)
@@ -188,6 +155,34 @@ void os_task_add(void (*task_ptr)(void), uint32_t delay, uint32_t period)
 }
 
 /**
+ * @brief  Safely update the period of an existing task at runtime.
+ */
+void os_task_change_period(void (*task_ptr)(void), uint32_t new_period)
+{
+    if (task_ptr == NULL)
+    {
+        return;
+    }
+
+    for (size_t i = 0; i < MAX_TASKS; i++)
+    {
+        if (task_list[i].p_task == task_ptr)
+        {
+            __disable_irq();
+            task_list[i].period = new_period;
+
+            /* Clamp delay if it exceeds the new period boundary */
+            if (task_list[i].delay > new_period)
+            {
+                task_list[i].delay = new_period;
+            }
+            __enable_irq();
+            return;
+        }
+    }
+}
+
+/**
  * @brief  Decrement task delays and manage ready execution flags.
  * Must be called inside SysTick_Handler every 1ms.
  */
@@ -201,64 +196,73 @@ void os_timer_tick(void)
             {
                 if (task_list[i].run < 255U)
                 {
-                    task_list[i].run++;  /* Request task execution */
+                    task_list[i].run++; /* Request task execution */
                 }
 
                 if (task_list[i].period != 0U)
                 {
-                    task_list[i].delay = task_list[i].period;  /* Reload period */
+                    task_list[i].delay = task_list[i].period; /* Reload period */
                 }
             }
             else
             {
-                task_list[i].delay--;  /* Decrement remaining delay */
+                task_list[i].delay--; /* Decrement remaining delay */
             }
         }
     }
 }
 
 /**
- * @brief  Find and safely execute the next ready task.
+ * @brief  Find and safely execute the next ready task using Round-Robin scheduling.
  * Must be called in the main background loop.
  */
 uint8_t os_dispatcher(void)
 {
-    for (size_t i = 0U; i < MAX_TASKS; i++)
+    static size_t next_search_idx = 0U;
+
+    for (size_t count = 0; count < MAX_TASKS; count++)
     {
-        /* Check if task is valid, requested for run, and not blocked by FDIR */
-        if ((task_list[i].p_task != NULL) && (task_list[i].run > 0U) &&
-            (task_list[i].is_blocked == 0U))
+        size_t i                = (next_search_idx + count) % MAX_TASKS;
+        uint8_t task_should_run = 0U;
+
+        /* Critical Section: Atomic verification and task resource allocation */
+        __disable_irq();
+        if (task_list[i].p_task != NULL && task_list[i].run > 0U && task_list[i].is_blocked == 0U)
         {
-            /* Prepare runtime environment before execution */
+            task_list[i].run--;
+            task_should_run = 1U;
+
             os_task_runtime_ms  = 0U;
             os_current_task_idx = (int32_t)i;
+        }
+        __enable_irq();
 
-            task_list[i].p_task();  /* Execute user task function */
+        if (task_should_run != 0U)
+        {
+            /* Advance search pointer for the next dispatcher cycle */
+            next_search_idx = (i + 1U) % MAX_TASKS;
+            
+            task_list[i].p_task(); /* Execute user task with interrupts enabled */
 
-            /* Atomic cleanup protected from SysTick race conditions */
+            /* Critical Section: Reset runtime telemetry and handle single-shot removal */
             __disable_irq();
             os_task_runtime_ms  = 0U;
             os_current_task_idx = -1;
 
-            task_list[i].run--;
-            __enable_irq();
-
-            /* Automatically remove single-shot tasks (period == 0) */
             if (task_list[i].period == 0U)
             {
-                __disable_irq();
                 task_list[i].p_task = NULL;
-                __enable_irq();
             }
+            __enable_irq();
 
-            return 0U;  /* Task executed successfully */
+            return 0U; /* Task executed successfully */
         }
     }
-
+    
     /* Refresh hardware watchdog when scheduler is idle */
     IWDG->KR = IWDG_KEY_RELOAD;
 
-    return 1U;  /* No tasks were ready to run */
+    return 1U; /* No tasks were ready to run */
 }
 
 /**
@@ -296,9 +300,7 @@ void NMI_Handler(void)
     /* Emergency re-configuration of SysTick under internal HSI clock (16 MHz) */
     SysTick_Config(16000000UL / 1000UL);
 
-    /* Turn on all emergency indicator LEDs permanently */
-    led_c11_on();
-    led_c12_on();
+    /* Turn on emergency indicator LED permanently */
     led_c13_on();
 
     /* Record the clock system failure flag into Bit 0 of Backup Register */

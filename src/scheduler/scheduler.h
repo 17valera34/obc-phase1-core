@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Maximum capacity of the task execution table */
-#define MAX_TASKS 10U
+#define MAX_TASKS 16U
 
 /* Task Control Block (TCB) structure with explicit memory alignment */
 typedef struct
@@ -21,6 +21,7 @@ typedef struct
 /* Kernel API prototypes */
 void os_task_init(void);
 void os_task_add(void (*task_ptr)(void), uint32_t delay, uint32_t period);
+void os_task_change_period(void(*task_ptr)(void), uint32_t new_period);
 void os_timer_tick(void);
 uint8_t os_dispatcher(void);
 uint32_t os_task_get_wcet_max_cycles(void (*p_task)(void));

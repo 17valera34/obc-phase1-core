@@ -43,6 +43,6 @@ void task_kill_crystal_test(void)
         SCB->ICSR |= SCB_ICSR_NMIPENDSET_Msk;
 
         /* Reconfigure itself to a single-shot task to self-delete after 6ms */
-        os_task_add(task_kill_crystal_test, 6U, 0U);
+        os_task_change_period(task_kill_crystal_test, 0U);
     }
 }
